@@ -22,9 +22,11 @@ def json_fallback():
             "municipio_o_alcaldia": None,
             "estado": None,
             "codigo_postal": None,
-            "otros_referentes": None
+            "extras": None,
+            "contacto": None,
+            "indicaciones": None
         },
-        "observaciones": "No se pudo obtener un JSON válido del modelo."
+        "observaciones_ia": "No se pudo obtener un JSON válido del modelo."
     }
 
 def image_to_base64(path: Path) -> str:
@@ -54,10 +56,8 @@ def main():
 
     # Orden de columnas deseado en el Excel
     columns = [
-        "imagen",
         "fecha",
-        "destinatario_raw",
-        "observaciones",
+        "indicaciones",
         "nombre_o_titulo",
         "cargo_dependencia",
         "direccion",
@@ -65,7 +65,11 @@ def main():
         "municipio_o_alcaldia",
         "estado",
         "codigo_postal",
-        "otros_referentes",
+        "contacto",
+        "extras",
+        "observaciones_ia",
+        "imagen",
+        "destinatario_raw",
     ]
 
     # Carpetas RECORTES
@@ -92,7 +96,9 @@ def main():
     api_key = os.getenv("OPENAI_API_KEY")
     client = OpenAI(api_key=api_key)
 
-    system_prompt = """Eres un asistente de OCR.
+    system_prompt = """
+    === INSTRUCCIONES ===
+    Eres un asistente de OCR.
     
     Extrae únicamente el DESTINATARIO desde la etiqueta blanca inferior del sobre.
     
@@ -109,40 +115,48 @@ def main():
     - No incluyas la palabra 'json' ni ningún otro texto.
     - La salida debe comenzar con '{' y terminar con '}'.
     - Sin comentarios, sin explicaciones.
+    - Si es identificable el campo solicitado literalmente escribelo Tal cual; si es ilegible pon ilegible y si no existe null
+    - Si detectas algún número pero es ilegible escribelo en observaciones;
     
     Devuelve SOLO este JSON:
     
     {
       "destinatario_raw": "",
       "campos": {
-        "nombre_o_titulo": "",
-        "cargo_dependencia": "",
-        "direccion": "",
-        "colonia": "",
-        "municipio_o_alcaldia": "",
-        "estado": "",
-        "codigo_postal": "",
-        "otros_referentes": ""
+        "nombre_o_titulo": "Tal cual; si es ilegible pon ilegible y si no existe null",
+        "cargo_dependencia": "Tal cual; si es ilegible pon ilegible y si no existe null",
+        "direccion": "Calle, número tal cual departamento o interior, local piso, torre; de lo contrario null",
+        "colonia": "Tal cual; si es ilegible pon ilegible y si no existe null",
+        "municipio_o_alcaldia": "Tal cual; si es ilegible pon ilegible y si no existe null",
+        "estado": "Tal cual; si es ilegible pon ilegible y si no existe null",
+        "codigo_postal": "Tal cual; si es ilegible pon ilegible y si no existe null",
+        "extras": "Tal cual; si es ilegible pon ilegible y si no existe null",
+        "contacto": "Tal cual telefono o telefonos y extenciones si existen; si es ilegible pon ilegible y si no existe null",
+        "indicaciones": "Entre calles, referencias, horarios; tal cual null"
       },
-      "observaciones": ""
+      "observaciones_ia": "Observaciones breves sobre partes cortadas como el telefono, reflejos, inclinación, baja resolución, etc.o si no es visible Etiqueta inferior no visible o ilegible"
     }
+    === FIN INSTRUCCIONES ===
     
-    Si la etiqueta no es visible:
-    
+    ===== Ejemplo =====
     {
-      "destinatario_raw": "null",
+      "destinatario_raw": "MTRO. BRUNO MANUEL IBARRA REYES. TITULAR DE LA ADMINISTRACIÓN DESCONCENTRADA DE RECAUDACIÓN MÉXICO “2” CON SEDE EN MÉXICO DEL SERVICIO DE ADMINISTRACIÓN TRIBUTARIA. AV. SOR JUANA INÉS DE LA CRUZ NO. 22 ENTRE AV BUGAMBILIAS Y GUSTAVO A MADERO, TLALNEPANTLA DE BAZ, ESTADO DE MÉXICO, C.P. 54000 TEL OFICINA 312-313-0513 EXT 312 JUAN MANUEL LOPEZ CELULAR 55 8404 8609, Horario de recepción: 9:00am a 14:00 horas de lunes a viernes entrada por caseta 3, OFICIO 1513, ASUNTO: ENTREGA INFORMACION",
       "campos": {
-        "nombre_o_titulo": "null",
-        "cargo_dependencia": "null",
-        "direccion": "null",
-        "colonia": "null",
-        "municipio_o_alcaldia": "null",
-        "estado": "null",
-        "codigo_postal": "null",
-        "otros_referentes": "null"
+        "nombre_o_titulo": "MTRO. BRUNO MANUEL IBARRA REYES.",
+        "cargo_dependencia": "TITULAR DE LA ADMINISTRACIÓN DESCONCENTRADA DE RECAUDACIÓN MÉXICO “2” CON SEDE EN MÉXICO DEL SERVICIO DE ADMINISTRACIÓN TRIBUTARIA.",
+        "direccion": "AV. SOR JUANA INÉS DE LA CRUZ NO. 22, PISO 2",
+        "colonia": "COLONIA VILLA DE SERIS",
+        "municipio_o_alcaldia": "TLALNEPANTLA DE BAZ",
+        "estado": "ESTADO DE MÉXICO",
+        "codigo_postal": "54000",
+        "extras": "OFICIO 1513 ASUNTO: ENTREGA INFORMACION JUAN MANUEL LOPEZ",
+        "contacto": "TEL OFICINA 312-313-0513 EXT 312 CELULAR 55 8404 8609",
+        "indicaciones": "ENTRE AV BUGAMBILIAS Y GUSTAVO A MADERO, Horario de recepción: 9:00am a 14:00 horas de lunes a viernes entrada por caseta 3"
       },
-      "observaciones": "Etiqueta inferior no visible o ilegible"
-    }"""
+      "observaciones_ia": "imagen algo borrosa hay un número que no se alcanza a visualizar revisar para llenar el número de forma correcta."
+    }
+    ======FIN EJEMPLO=============
+    """
 
     user_prompt = "Devuelve únicamente el JSON requerido, sin ningún texto adicional, sin ``` y sin la palabra json."
 
@@ -159,26 +173,32 @@ def main():
                 # imagen_base64 = encode_image(ruta)
                 data_url = image_to_base64(ruta)
                 print("Se convirtio la imagen a base 64")
-
-                response = client.chat.completions.create(
-                    model="gpt-4o",
-                    temperature=0,
-                    messages=[
-                        {"role": "system",
-                         "content": system_prompt
-                         },
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": user_prompt},
-                                {"type": "image_url", "image_url": {"url": data_url}},
-                            ]
-                        }
-                    ],
-                    max_tokens=300
-                )
+                print("Obteniendo respuesta...")
+                try:
+                    response = client.chat.completions.create(
+                        model="gpt-4o",
+                        temperature=0,
+                        response_format={"type": "json_object"},
+                        messages=[
+                            {"role": "system",
+                             "content": system_prompt
+                             },
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": user_prompt},
+                                    {"type": "image_url", "image_url": {"url": data_url}},
+                                ]
+                            }
+                        ],
+                        max_tokens=1200
+                    )
+                except Exception as e:
+                    print(f"ha ocurrido un error\n{e}\n con la imagen: {archivo}")
+                    continue
 
                 contenido = response.choices[0].message.content
+                print("Se obtubo el contenido")
                 try:
                     json_result = json.loads(contenido)
                     print(f"contenido sin limpiar:\n{contenido}")
@@ -202,16 +222,18 @@ def main():
                 row = {
                     "imagen": archivo,
                     "fecha": fecha_archivo,
-                    "destinatario_raw": json_result.get("destinatario_raw").upper(),
-                    "observaciones": json_result.get("observaciones").upper(),
-                    "nombre_o_titulo": campos.get("nombre_o_titulo").upper(),
-                    "cargo_dependencia": campos.get("cargo_dependencia").upper(),
-                    "direccion": campos.get("direccion").upper(),
-                    "colonia": campos.get("colonia").upper(),
-                    "municipio_o_alcaldia": campos.get("municipio_o_alcaldia").upper(),
-                    "estado": campos.get("estado").upper(),
-                    "codigo_postal": campos.get("codigo_postal").upper(),
-                    "otros_referentes": campos.get("otros_referentes").upper(),
+                    "destinatario_raw": json_result.get("destinatario_raw").upper() if json_result.get("destinatario_raw") is not None else "null",
+                    "observaciones_ia": json_result.get("observaciones_ia").upper() if json_result.get("observaciones_ia") is not None else "null",
+                    "nombre_o_titulo": campos.get("nombre_o_titulo").upper() if campos.get("nombre_o_titulo") is not None else "null",
+                    "cargo_dependencia": campos.get("cargo_dependencia").upper() if campos.get("cargo_dependencia") is not None else "null",
+                    "direccion": campos.get("direccion").upper() if campos.get("direccion") is not None else "null",
+                    "colonia": campos.get("colonia").upper() if campos.get("colonia") is not None else "null",
+                    "municipio_o_alcaldia": campos.get("municipio_o_alcaldia").upper() if campos.get("municipio_o_alcaldia") is not None else "null",
+                    "estado": campos.get("estado").upper() if campos.get("estado") is not None else "null",
+                    "codigo_postal": campos.get("codigo_postal").upper() if campos.get("codigo_postal") is not None else "null",
+                    "extras": campos.get("extras").upper() if campos.get("extras") is not None else "null",
+                    "contacto": campos.get("contacto").upper() if campos.get("contacto") is not None else "null",
+                    "indicaciones": campos.get("indicaciones").upper() if campos.get("indicaciones") is not None else "null",
                 }
 
                 # Asegurar orden y columnas faltantes
@@ -236,5 +258,5 @@ if __name__ == "__main__":
         input("\nProceso terminado por el usuario presione dos veces entes para salir: \n")
     except Exception as ex:
         print(ex)
-        input("\nRevise la exepción\n")
+        input("\nRevise la exepción y presione enter para salir: ")
 
